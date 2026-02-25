@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai'
+import * as XLSX from 'xlsx'
 import type { Transaction, TransactionCategory } from '@/types'
 
 const VALID_CATEGORIES: TransactionCategory[] = [
@@ -11,7 +12,9 @@ const VALID_CATEGORIES: TransactionCategory[] = [
   'penalty_charge', 'minimum_balance_charge', 'late_payment_fee', 'other',
 ]
 
-const SYSTEM_PROMPT = `You are an expert financial underwriter AI assistant. Your task is to analyze a bank statement PDF and extract ALL transactions into a structured JSON format.
+const ACCEPTED_EXTENSIONS = ['.pdf', '.csv', '.xlsx', '.xls']
+
+const SYSTEM_PROMPT = `You are an expert financial underwriter AI assistant. Your task is to analyze a bank statement and extract ALL transactions into a structured JSON format.
 
 For EACH transaction found in the bank statement, extract:
 1. "date" — Transaction date in YYYY-MM-DD format
@@ -45,13 +48,24 @@ CLASSIFICATION GUIDELINES:
 - Rent/maintenance → rent_payment
 - Petrol/diesel/fuel → fuel
 - IRCTC/MakeMyTrip/flight/hotel → travel
+- Interest earned/credited → interest_income
+- Transfer from savings/other accounts → transfer_in
+- Credit card bill payment → credit_card_payment
+- Gym/subscription/OTT → dining_entertainment
+- Coffee/restaurant/dining → dining_entertainment
+- Gas station → fuel
 
 IMPORTANT:
 - Extract EVERY transaction. Do not skip any.
 - Return ONLY a valid JSON array. No markdown, no explanation, no code fences.
 - Amounts must be positive numbers.
 - Dates must be in YYYY-MM-DD format.
-- If you cannot determine a category, use "other".`
+- If you cannot determine a category, use "other".
+- For rows that are "Opening Balance" or similar headers with no real transaction, skip them.`
+
+function getFileExtension(filename: string): string {
+  return filename.slice(filename.lastIndexOf('.')).toLowerCase()
+}
 
 async function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -67,26 +81,83 @@ async function fileToBase64(file: File): Promise<string> {
   })
 }
 
-export async function extractTransactions(pdfFile: File): Promise<Transaction[]> {
+async function fileToText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as string)
+    reader.onerror = reject
+    reader.readAsText(file)
+  })
+}
+
+async function fileToArrayBuffer(file: File): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as ArrayBuffer)
+    reader.onerror = reject
+    reader.readAsArrayBuffer(file)
+  })
+}
+
+async function parseExcelToCSV(file: File): Promise<string> {
+  const buffer = await fileToArrayBuffer(file)
+  const workbook = XLSX.read(buffer, { type: 'array' })
+  const firstSheet = workbook.SheetNames[0]
+  if (!firstSheet) throw new Error('Excel file has no sheets.')
+  const sheet = workbook.Sheets[firstSheet]!
+  return XLSX.utils.sheet_to_csv(sheet)
+}
+
+export function isAcceptedFile(file: File): boolean {
+  const ext = getFileExtension(file.name)
+  return ACCEPTED_EXTENSIONS.includes(ext)
+}
+
+export const ACCEPTED_FILE_TYPES = '.pdf,.csv,.xlsx,.xls'
+
+export async function extractTransactions(file: File): Promise<Transaction[]> {
   const apiKey = import.meta.env.VITE_GEMINI_API_KEY as string
   if (!apiKey) {
     throw new Error('Gemini API key not configured. Please set VITE_GEMINI_API_KEY in your .env file.')
   }
 
+  const ext = getFileExtension(file.name)
+  if (!ACCEPTED_EXTENSIONS.includes(ext)) {
+    throw new Error(`Unsupported file type "${ext}". Please upload a PDF, CSV, or Excel (.xlsx/.xls) file.`)
+  }
+
   const genAI = new GoogleGenerativeAI(apiKey)
-  const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' })
+  const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' })
 
-  const base64Data = await fileToBase64(pdfFile)
-
-  const result = await model.generateContent([
-    { text: SYSTEM_PROMPT },
-    {
-      inlineData: {
-        mimeType: 'application/pdf',
-        data: base64Data,
+  let result
+  if (ext === '.pdf') {
+    const base64Data = await fileToBase64(file)
+    result = await model.generateContent([
+      { text: SYSTEM_PROMPT },
+      {
+        inlineData: {
+          mimeType: 'application/pdf',
+          data: base64Data,
+        },
       },
-    },
-  ])
+    ])
+  } else {
+    let csvContent: string
+    if (ext === '.csv') {
+      csvContent = await fileToText(file)
+    } else {
+      csvContent = await parseExcelToCSV(file)
+    }
+
+    if (!csvContent.trim()) {
+      throw new Error('The uploaded file appears to be empty.')
+    }
+
+    result = await model.generateContent([
+      { text: SYSTEM_PROMPT },
+      { text: `Here is the bank statement data in CSV format:\n\n${csvContent}` },
+    ])
+  }
 
   const responseText = result.response.text()
 
@@ -103,12 +174,12 @@ export async function extractTransactions(pdfFile: File): Promise<Transaction[]>
     if (jsonMatch) {
       parsed = JSON.parse(jsonMatch[0])
     } else {
-      throw new Error('Failed to parse Gemini response as JSON. The bank statement may be unreadable or in an unsupported format.')
+      throw new Error('Failed to parse AI response as JSON. The bank statement may be in an unsupported format.')
     }
   }
 
   if (!Array.isArray(parsed)) {
-    throw new Error('Gemini response is not an array of transactions.')
+    throw new Error('AI response is not an array of transactions.')
   }
 
   return parsed.map((t: Record<string, unknown>) => ({

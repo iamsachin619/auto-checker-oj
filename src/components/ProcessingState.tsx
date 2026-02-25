@@ -1,4 +1,4 @@
-import { Loader2, FileSearch, Brain, BarChart3 } from 'lucide-react'
+import { Loader2, FileSearch, Brain } from 'lucide-react'
 import { useStore } from '@/store/useStore'
 
 export function ProcessingState() {
@@ -6,9 +6,8 @@ export function ProcessingState() {
   const statusMessage = useStore((s) => s.statusMessage)
 
   const steps = [
-    { key: 'uploading', icon: FileSearch, label: 'Reading PDF' },
-    { key: 'processing', icon: Brain, label: 'AI Transaction Extraction' },
-    { key: 'analyzing', icon: BarChart3, label: 'Risk Analysis' },
+    { key: 'uploading', icon: FileSearch, label: 'Reading File' },
+    { key: 'processing', icon: Brain, label: 'AI Extraction & Classification' },
   ]
 
   const currentIndex = steps.findIndex((s) => s.key === status)

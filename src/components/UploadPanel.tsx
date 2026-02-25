@@ -10,6 +10,7 @@ import {
   Shield,
 } from 'lucide-react'
 import { useStore } from '@/store/useStore'
+import { isAcceptedFile, ACCEPTED_FILE_TYPES } from '@/services/gemini'
 import type { LoanType } from '@/types'
 
 const LOAN_TYPE_OPTIONS: { value: LoanType; label: string }[] = [
@@ -24,27 +25,27 @@ export function UploadPanel() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const {
     input, status, statusMessage, error,
-    setPdfFile, setCibilScore, setLoanType, setLoanAmount, setExistingEmi,
-    processStatement,
+    setStatementFile, setCibilScore, setLoanType, setLoanAmount, setExistingEmi,
+    extractStatement,
   } = useStore()
 
-  const isProcessing = status === 'uploading' || status === 'processing' || status === 'analyzing'
+  const isProcessing = status === 'uploading' || status === 'processing'
 
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
       e.preventDefault()
       const file = e.dataTransfer.files[0]
-      if (file?.type === 'application/pdf') setPdfFile(file)
+      if (file && isAcceptedFile(file)) setStatementFile(file)
     },
-    [setPdfFile]
+    [setStatementFile]
   )
 
   const handleFileChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0]
-      if (file) setPdfFile(file)
+      if (file) setStatementFile(file)
     },
-    [setPdfFile]
+    [setStatementFile]
   )
 
   return (
@@ -52,17 +53,17 @@ export function UploadPanel() {
       <div>
         <h2 className="text-xl font-semibold text-foreground">Upload & Configure</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Upload a bank statement PDF and provide applicant details.
+          Upload a bank statement and provide applicant details.
         </p>
       </div>
 
-      {/* PDF Upload Zone */}
+      {/* File Upload Zone */}
       <div
         onDrop={handleDrop}
         onDragOver={(e) => e.preventDefault()}
         onClick={() => fileInputRef.current?.click()}
         className={`group relative cursor-pointer rounded-xl border-2 border-dashed p-8 text-center transition-all ${
-          input.pdfFile
+          input.statementFile
             ? 'border-primary/40 bg-primary/5'
             : 'border-border hover:border-primary/40 hover:bg-secondary/50'
         }`}
@@ -70,23 +71,23 @@ export function UploadPanel() {
         <input
           ref={fileInputRef}
           type="file"
-          accept=".pdf"
+          accept={ACCEPTED_FILE_TYPES}
           onChange={handleFileChange}
           className="hidden"
         />
-        {input.pdfFile ? (
+        {input.statementFile ? (
           <div className="flex flex-col items-center gap-3">
             <FileText className="h-10 w-10 text-primary" />
             <div>
-              <p className="text-sm font-medium text-foreground">{input.pdfFile.name}</p>
+              <p className="text-sm font-medium text-foreground">{input.statementFile.name}</p>
               <p className="text-xs text-muted-foreground">
-                {(input.pdfFile.size / 1024 / 1024).toFixed(2)} MB
+                {(input.statementFile.size / 1024 / 1024).toFixed(2)} MB
               </p>
             </div>
             <button
               onClick={(e) => {
                 e.stopPropagation()
-                setPdfFile(null)
+                setStatementFile(null)
               }}
               className="flex items-center gap-1 text-xs text-destructive hover:underline"
             >
@@ -98,9 +99,11 @@ export function UploadPanel() {
             <Upload className="h-10 w-10 text-muted-foreground transition-colors group-hover:text-primary" />
             <div>
               <p className="text-sm font-medium text-foreground">
-                Drop bank statement PDF here
+                Drop bank statement here
               </p>
-              <p className="text-xs text-muted-foreground">or click to browse</p>
+              <p className="text-xs text-muted-foreground">
+                PDF, CSV, or Excel (.xlsx/.xls)
+              </p>
             </div>
           </div>
         )}
@@ -192,8 +195,8 @@ export function UploadPanel() {
 
       {/* Submit Button */}
       <button
-        onClick={processStatement}
-        disabled={!input.pdfFile || isProcessing}
+        onClick={extractStatement}
+        disabled={!input.statementFile || isProcessing}
         className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-white shadow-sm transition-all hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {isProcessing ? (

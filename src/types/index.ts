@@ -107,11 +107,50 @@ export type LoanType =
   | 'business_loan'
 
 export interface ApplicationInput {
-  pdfFile: File | null
+  statementFile: File | null
   cibilScore: number | null
   loanType: LoanType
   loanAmountRequested: number | null
   existingEmi: number | null
 }
 
-export type AppStatus = 'idle' | 'uploading' | 'processing' | 'analyzing' | 'complete' | 'error'
+export type AppStatus = 'idle' | 'uploading' | 'processing' | 'review' | 'analyzing' | 'complete' | 'error'
+
+export type AppView = 'dashboard' | 'admin'
+
+// --- Configurable Risk Rule Engine ---
+
+export interface ThresholdRule {
+  id: string
+  label: string
+  enabled: boolean
+  threshold: number
+  category?: TransactionCategory | TransactionCategory[]
+}
+
+export interface RiskConfig {
+  redFlags: ThresholdRule[]
+  orangeFlags: ThresholdRule[]
+  greenFlags: ThresholdRule[]
+
+  riskBands: {
+    lowMax: number
+    mediumMax: number
+  }
+
+  scoringWeights: {
+    incomeStability: number
+    expenseBehavior: number
+    existingLiabilities: number
+    cibilScore: number
+    behavioralRedFlags: number
+  }
+
+  recommendationThresholds: {
+    approveMax: number
+    approveMaxRedFlags: number
+    conditionalMax: number
+    conditionalMaxRedFlags: number
+    referMax: number
+  }
+}

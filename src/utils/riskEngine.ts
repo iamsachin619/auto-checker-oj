@@ -1,141 +1,233 @@
-import type { Transaction, FinancialMetrics, RiskAssessment, RecommendationType } from '@/types'
+import type { Transaction, FinancialMetrics, RiskAssessment, RiskConfig, RecommendationType } from '@/types'
+
+function getRule(config: RiskConfig, band: 'redFlags' | 'orangeFlags' | 'greenFlags', id: string) {
+  return config[band].find(r => r.id === id)
+}
+
+function isEnabled(config: RiskConfig, band: 'redFlags' | 'orangeFlags' | 'greenFlags', id: string): boolean {
+  return getRule(config, band, id)?.enabled ?? true
+}
+
+function threshold(config: RiskConfig, band: 'redFlags' | 'orangeFlags' | 'greenFlags', id: string, fallback: number): number {
+  return getRule(config, band, id)?.threshold ?? fallback
+}
 
 export function assessRisk(
   transactions: Transaction[],
   metrics: FinancialMetrics,
-  cibilScore: number | null
+  cibilScore: number | null,
+  config: RiskConfig
 ): RiskAssessment {
   const redFlags: string[] = []
   const orangeFlags: string[] = []
   const greenFlags: string[] = []
 
   // --- RED FLAG CHECKS ---
-  const gamblingTxns = transactions.filter(t => t.category === 'gambling_betting')
-  if (gamblingTxns.length >= 3) {
-    redFlags.push(`Frequent gambling/betting transactions detected (${gamblingTxns.length} transactions)`)
-  }
-
-  const cryptoTxns = transactions.filter(t => t.category === 'crypto')
-  if (cryptoTxns.length >= 3) {
-    redFlags.push(`Heavy crypto speculation activity (${cryptoTxns.length} transactions)`)
-  }
-
-  const bounceTxns = transactions.filter(t => t.category === 'cheque_bounce')
-  if (bounceTxns.length >= 2) {
-    redFlags.push(`Multiple cheque bounces detected (${bounceTxns.length} instances)`)
-  }
-
-  const penaltyTxns = transactions.filter(t =>
-    ['penalty_charge', 'minimum_balance_charge', 'late_payment_fee'].includes(t.category)
-  )
-  if (penaltyTxns.length >= 3) {
-    redFlags.push(`Frequent penalty charges (${penaltyTxns.length} charges)`)
-  }
-
-  if (metrics.incomeStabilityScore < 50) {
-    redFlags.push(`Irregular income pattern (stability score: ${metrics.incomeStabilityScore}%)`)
-  }
-
-  const cashDeposits = transactions.filter(t => t.category === 'cash_deposit')
-  const totalCashDeposit = cashDeposits.reduce((s, t) => s + Math.abs(t.amount), 0)
-  if (totalCashDeposit > metrics.avgMonthlyIncome * 0.5 && cashDeposits.length > 3) {
-    redFlags.push('Cash-heavy unexplained deposits detected — source verification needed')
-  }
-
-  const bnplTxns = transactions.filter(t => t.category === 'bnpl')
-  if (bnplTxns.length >= 5) {
-    redFlags.push(`High BNPL usage (${bnplTxns.length} transactions)`)
-  }
-
-  if (metrics.debtToIncomeRatio > 50) {
-    redFlags.push(`Debt-to-income ratio exceeds 50% (current: ${metrics.debtToIncomeRatio}%)`)
-  }
-
-  const overdraftTxns = transactions.filter(t => t.category === 'overdraft')
-  if (overdraftTxns.length >= 2) {
-    redFlags.push(`Overdraft dependency detected (${overdraftTxns.length} instances)`)
-  }
-
-  if (cibilScore !== null && cibilScore < 650) {
-    redFlags.push(`CIBIL score below threshold (${cibilScore})`)
-  }
-
-  // --- ORANGE FLAG CHECKS ---
-  if (metrics.incomeStabilityScore >= 50 && metrics.incomeStabilityScore < 70) {
-    orangeFlags.push(`Moderate income variability (stability score: ${metrics.incomeStabilityScore}%)`)
-  }
-
-  const discretionaryRatio = metrics.avgMonthlyIncome > 0
-    ? (metrics.avgMonthlyDiscretionaryExpenses / metrics.avgMonthlyIncome) * 100
-    : 0
-  if (discretionaryRatio > 40) {
-    orangeFlags.push(`High discretionary spending at ${Math.round(discretionaryRatio)}% of income`)
-  }
-
-  const emiTxns = transactions.filter(t => t.category === 'emi_payment')
-  const uniqueEmis = new Set(emiTxns.map(t => t.description.toLowerCase().trim())).size
-  if (uniqueEmis >= 3) {
-    orangeFlags.push(`Multiple existing EMI obligations (${uniqueEmis} distinct EMIs)`)
-  }
-
-  if (penaltyTxns.length >= 1 && penaltyTxns.length < 3) {
-    orangeFlags.push(`Occasional late payments / penalties (${penaltyTxns.length} instances)`)
-  }
-
-  if (cibilScore !== null && cibilScore >= 650 && cibilScore <= 700) {
-    orangeFlags.push(`CIBIL score in moderate range (${cibilScore})`)
-  }
-
-  const transfersIn = transactions.filter(t => t.category === 'transfer_in')
-  const totalTransfersIn = transfersIn.reduce((s, t) => s + Math.abs(t.amount), 0)
-  if (totalTransfersIn > metrics.avgMonthlyIncome * 0.3) {
-    orangeFlags.push('Large incoming transfers from individuals detected')
-  }
-
-  const atmTxns = transactions.filter(t => t.category === 'atm_withdrawal')
-  if (atmTxns.length >= 10) {
-    orangeFlags.push(`High frequency of ATM withdrawals (${atmTxns.length} transactions)`)
-  }
-
-  // --- GREEN FLAG CHECKS ---
-  const salaryTxns = transactions.filter(t => t.category === 'salary')
-  if (salaryTxns.length >= 3 && metrics.incomeStabilityScore >= 80) {
-    greenFlags.push('Stable and consistent salary credits')
-  }
-
-  if (metrics.incomeStabilityScore >= 70) {
-    const incomes = getMonthlyIncomes(transactions)
-    if (incomes.length >= 2 && incomes[incomes.length - 1]! > incomes[0]!) {
-      greenFlags.push('Increasing income trend observed')
+  if (isEnabled(config, 'redFlags', 'gambling')) {
+    const t = threshold(config, 'redFlags', 'gambling', 3)
+    const txns = transactions.filter(tx => tx.category === 'gambling_betting')
+    if (txns.length >= t) {
+      redFlags.push(`Frequent gambling/betting transactions detected (${txns.length} transactions, threshold: ${t})`)
     }
   }
 
-  const sipTxns = transactions.filter(t => t.category === 'sip_investment')
-  if (sipTxns.length >= 3) {
-    greenFlags.push(`Regular SIP investments (${sipTxns.length} transactions)`)
+  if (isEnabled(config, 'redFlags', 'crypto')) {
+    const t = threshold(config, 'redFlags', 'crypto', 3)
+    const txns = transactions.filter(tx => tx.category === 'crypto')
+    if (txns.length >= t) {
+      redFlags.push(`Heavy crypto speculation activity (${txns.length} transactions, threshold: ${t})`)
+    }
   }
 
-  const insuranceTxns = transactions.filter(t => t.category === 'insurance_premium')
-  if (insuranceTxns.length >= 1) {
-    greenFlags.push('Insurance coverage payments maintained')
+  if (isEnabled(config, 'redFlags', 'cheque_bounce')) {
+    const t = threshold(config, 'redFlags', 'cheque_bounce', 2)
+    const txns = transactions.filter(tx => tx.category === 'cheque_bounce')
+    if (txns.length >= t) {
+      redFlags.push(`Multiple cheque bounces detected (${txns.length} instances, threshold: ${t})`)
+    }
   }
 
-  if (metrics.emiToIncomeRatio < 30) {
-    greenFlags.push(`Low EMI burden (${metrics.emiToIncomeRatio}% of income)`)
+  if (isEnabled(config, 'redFlags', 'penalties')) {
+    const t = threshold(config, 'redFlags', 'penalties', 3)
+    const txns = transactions.filter(tx =>
+      ['penalty_charge', 'minimum_balance_charge', 'late_payment_fee'].includes(tx.category)
+    )
+    if (txns.length >= t) {
+      redFlags.push(`Frequent penalty charges (${txns.length} charges, threshold: ${t})`)
+    }
   }
 
-  if (metrics.savingsRate > 20) {
-    greenFlags.push(`Consistent savings surplus (savings rate: ${metrics.savingsRate}%)`)
+  if (isEnabled(config, 'redFlags', 'income_stability')) {
+    const t = threshold(config, 'redFlags', 'income_stability', 50)
+    if (metrics.incomeStabilityScore < t) {
+      redFlags.push(`Irregular income pattern (stability: ${metrics.incomeStabilityScore}%, threshold: <${t}%)`)
+    }
   }
 
-  if (cibilScore !== null && cibilScore > 750) {
-    greenFlags.push(`Excellent CIBIL score (${cibilScore})`)
+  if (isEnabled(config, 'redFlags', 'cash_deposits')) {
+    const t = threshold(config, 'redFlags', 'cash_deposits', 3)
+    const cashDeposits = transactions.filter(tx => tx.category === 'cash_deposit')
+    const totalCashDeposit = cashDeposits.reduce((s, tx) => s + Math.abs(tx.amount), 0)
+    if (totalCashDeposit > metrics.avgMonthlyIncome * 0.5 && cashDeposits.length > t) {
+      redFlags.push('Cash-heavy unexplained deposits detected — source verification needed')
+    }
+  }
+
+  if (isEnabled(config, 'redFlags', 'bnpl')) {
+    const t = threshold(config, 'redFlags', 'bnpl', 5)
+    const txns = transactions.filter(tx => tx.category === 'bnpl')
+    if (txns.length >= t) {
+      redFlags.push(`High BNPL usage (${txns.length} transactions, threshold: ${t})`)
+    }
+  }
+
+  if (isEnabled(config, 'redFlags', 'debt_ratio')) {
+    const t = threshold(config, 'redFlags', 'debt_ratio', 50)
+    if (metrics.debtToIncomeRatio > t) {
+      redFlags.push(`Debt-to-income ratio exceeds ${t}% (current: ${metrics.debtToIncomeRatio}%)`)
+    }
+  }
+
+  if (isEnabled(config, 'redFlags', 'overdraft')) {
+    const t = threshold(config, 'redFlags', 'overdraft', 2)
+    const txns = transactions.filter(tx => tx.category === 'overdraft')
+    if (txns.length >= t) {
+      redFlags.push(`Overdraft dependency detected (${txns.length} instances, threshold: ${t})`)
+    }
+  }
+
+  if (isEnabled(config, 'redFlags', 'cibil_red')) {
+    const t = threshold(config, 'redFlags', 'cibil_red', 650)
+    if (cibilScore !== null && cibilScore < t) {
+      redFlags.push(`CIBIL score below threshold (${cibilScore}, threshold: <${t})`)
+    }
+  }
+
+  // --- ORANGE FLAG CHECKS ---
+  const penaltyTxns = transactions.filter(tx =>
+    ['penalty_charge', 'minimum_balance_charge', 'late_payment_fee'].includes(tx.category)
+  )
+
+  if (isEnabled(config, 'orangeFlags', 'income_variability')) {
+    const t = threshold(config, 'orangeFlags', 'income_variability', 70)
+    const redT = threshold(config, 'redFlags', 'income_stability', 50)
+    if (metrics.incomeStabilityScore >= redT && metrics.incomeStabilityScore < t) {
+      orangeFlags.push(`Moderate income variability (stability: ${metrics.incomeStabilityScore}%, threshold: <${t}%)`)
+    }
+  }
+
+  if (isEnabled(config, 'orangeFlags', 'discretionary_spending')) {
+    const t = threshold(config, 'orangeFlags', 'discretionary_spending', 40)
+    const discretionaryRatio = metrics.avgMonthlyIncome > 0
+      ? (metrics.avgMonthlyDiscretionaryExpenses / metrics.avgMonthlyIncome) * 100
+      : 0
+    if (discretionaryRatio > t) {
+      orangeFlags.push(`High discretionary spending at ${Math.round(discretionaryRatio)}% of income (threshold: >${t}%)`)
+    }
+  }
+
+  if (isEnabled(config, 'orangeFlags', 'multiple_emis')) {
+    const t = threshold(config, 'orangeFlags', 'multiple_emis', 3)
+    const emiTxns = transactions.filter(tx => tx.category === 'emi_payment')
+    const uniqueEmis = new Set(emiTxns.map(tx => tx.description.toLowerCase().trim())).size
+    if (uniqueEmis >= t) {
+      orangeFlags.push(`Multiple existing EMI obligations (${uniqueEmis} distinct EMIs, threshold: ${t})`)
+    }
+  }
+
+  if (isEnabled(config, 'orangeFlags', 'occasional_penalties')) {
+    const minT = threshold(config, 'orangeFlags', 'occasional_penalties', 1)
+    const redT = threshold(config, 'redFlags', 'penalties', 3)
+    if (penaltyTxns.length >= minT && penaltyTxns.length < redT) {
+      orangeFlags.push(`Occasional late payments / penalties (${penaltyTxns.length} instances)`)
+    }
+  }
+
+  if (isEnabled(config, 'orangeFlags', 'cibil_orange')) {
+    const t = threshold(config, 'orangeFlags', 'cibil_orange', 700)
+    const redT = threshold(config, 'redFlags', 'cibil_red', 650)
+    if (cibilScore !== null && cibilScore >= redT && cibilScore <= t) {
+      orangeFlags.push(`CIBIL score in moderate range (${cibilScore}, range: ${redT}-${t})`)
+    }
+  }
+
+  if (isEnabled(config, 'orangeFlags', 'large_transfers')) {
+    const t = threshold(config, 'orangeFlags', 'large_transfers', 30)
+    const transfersIn = transactions.filter(tx => tx.category === 'transfer_in')
+    const totalTransfersIn = transfersIn.reduce((s, tx) => s + Math.abs(tx.amount), 0)
+    if (totalTransfersIn > metrics.avgMonthlyIncome * (t / 100)) {
+      orangeFlags.push('Large incoming transfers from individuals detected')
+    }
+  }
+
+  if (isEnabled(config, 'orangeFlags', 'atm_withdrawals')) {
+    const t = threshold(config, 'orangeFlags', 'atm_withdrawals', 10)
+    const atmTxns = transactions.filter(tx => tx.category === 'atm_withdrawal')
+    if (atmTxns.length >= t) {
+      orangeFlags.push(`High frequency of ATM withdrawals (${atmTxns.length} transactions, threshold: ${t})`)
+    }
+  }
+
+  // --- GREEN FLAG CHECKS ---
+  if (isEnabled(config, 'greenFlags', 'stable_salary')) {
+    const t = threshold(config, 'greenFlags', 'stable_salary', 80)
+    const salaryTxns = transactions.filter(tx => tx.category === 'salary')
+    if (salaryTxns.length >= 3 && metrics.incomeStabilityScore >= t) {
+      greenFlags.push('Stable and consistent salary credits')
+    }
+  }
+
+  if (isEnabled(config, 'greenFlags', 'income_trend')) {
+    const t = threshold(config, 'greenFlags', 'income_trend', 70)
+    if (metrics.incomeStabilityScore >= t) {
+      const incomes = getMonthlyIncomes(transactions)
+      if (incomes.length >= 2 && incomes[incomes.length - 1]! > incomes[0]!) {
+        greenFlags.push('Increasing income trend observed')
+      }
+    }
+  }
+
+  if (isEnabled(config, 'greenFlags', 'sip')) {
+    const t = threshold(config, 'greenFlags', 'sip', 3)
+    const sipTxns = transactions.filter(tx => tx.category === 'sip_investment')
+    if (sipTxns.length >= t) {
+      greenFlags.push(`Regular SIP investments (${sipTxns.length} transactions)`)
+    }
+  }
+
+  if (isEnabled(config, 'greenFlags', 'insurance')) {
+    const t = threshold(config, 'greenFlags', 'insurance', 1)
+    const insuranceTxns = transactions.filter(tx => tx.category === 'insurance_premium')
+    if (insuranceTxns.length >= t) {
+      greenFlags.push('Insurance coverage payments maintained')
+    }
+  }
+
+  if (isEnabled(config, 'greenFlags', 'low_emi')) {
+    const t = threshold(config, 'greenFlags', 'low_emi', 30)
+    if (metrics.emiToIncomeRatio < t) {
+      greenFlags.push(`Low EMI burden (${metrics.emiToIncomeRatio}% of income, threshold: <${t}%)`)
+    }
+  }
+
+  if (isEnabled(config, 'greenFlags', 'savings')) {
+    const t = threshold(config, 'greenFlags', 'savings', 20)
+    if (metrics.savingsRate > t) {
+      greenFlags.push(`Consistent savings surplus (savings rate: ${metrics.savingsRate}%, threshold: >${t}%)`)
+    }
+  }
+
+  if (isEnabled(config, 'greenFlags', 'cibil_green')) {
+    const t = threshold(config, 'greenFlags', 'cibil_green', 750)
+    if (cibilScore !== null && cibilScore > t) {
+      greenFlags.push(`Excellent CIBIL score (${cibilScore}, threshold: >${t})`)
+    }
   }
 
   // Overall risk band
   let overallRiskBand: RiskAssessment['overallRiskBand']
-  if (metrics.riskScore <= 30) overallRiskBand = 'Low Risk'
-  else if (metrics.riskScore <= 60) overallRiskBand = 'Medium Risk'
+  if (metrics.riskScore <= config.riskBands.lowMax) overallRiskBand = 'Low Risk'
+  else if (metrics.riskScore <= config.riskBands.mediumMax) overallRiskBand = 'Medium Risk'
   else overallRiskBand = 'High Risk'
 
   return { redFlags, orangeFlags, greenFlags, overallRiskBand }
@@ -144,26 +236,28 @@ export function assessRisk(
 export function generateRecommendation(
   metrics: FinancialMetrics,
   riskAssessment: RiskAssessment,
-  cibilScore: number | null
+  cibilScore: number | null,
+  config: RiskConfig
 ): { decision: RecommendationType; justification: string } {
   const { riskScore } = metrics
   const { redFlags, overallRiskBand } = riskAssessment
+  const t = config.recommendationThresholds
 
-  if (riskScore <= 25 && redFlags.length === 0) {
+  if (riskScore <= t.approveMax && redFlags.length <= t.approveMaxRedFlags) {
     return {
       decision: 'Approve',
       justification: `Strong financial profile with a risk score of ${riskScore} (${overallRiskBand}). No red flags detected. Stable income, healthy savings rate, and manageable obligations.`,
     }
   }
 
-  if (riskScore <= 40 && redFlags.length <= 1) {
+  if (riskScore <= t.conditionalMax && redFlags.length <= t.conditionalMaxRedFlags) {
     return {
       decision: 'Approve with lower limit',
       justification: `Moderate financial profile with risk score of ${riskScore} (${overallRiskBand}). ${redFlags.length === 1 ? `Minor concern: ${redFlags[0]}. ` : ''}Recommend approval with conservative limits and periodic review.`,
     }
   }
 
-  if (riskScore <= 60) {
+  if (riskScore <= t.referMax) {
     return {
       decision: 'Refer to human checker',
       justification: `Borderline risk profile with score of ${riskScore} (${overallRiskBand}). ${redFlags.length} red flag(s) identified. ${cibilScore ? `CIBIL: ${cibilScore}. ` : ''}Manual review recommended to evaluate nuanced financial behavior.`,
@@ -183,7 +277,6 @@ export function generateBehavioralAnalysis(
 ): string {
   const parts: string[] = []
 
-  // Income consistency
   if (metrics.incomeStabilityScore >= 80) {
     parts.push('The applicant demonstrates highly consistent income patterns, indicating stable employment or reliable business revenue.')
   } else if (metrics.incomeStabilityScore >= 60) {
@@ -192,7 +285,6 @@ export function generateBehavioralAnalysis(
     parts.push('Income patterns are irregular and inconsistent, raising concerns about employment stability or income reliability.')
   }
 
-  // Spending habits
   const discretionaryRatio = metrics.avgMonthlyIncome > 0
     ? (metrics.avgMonthlyDiscretionaryExpenses / metrics.avgMonthlyIncome) * 100
     : 0
@@ -204,7 +296,6 @@ export function generateBehavioralAnalysis(
     parts.push('Discretionary spending is disproportionately high relative to income, potentially impacting repayment capacity.')
   }
 
-  // Financial discipline
   const penalties = transactions.filter(t =>
     ['cheque_bounce', 'penalty_charge', 'minimum_balance_charge', 'late_payment_fee'].includes(t.category)
   ).length
@@ -217,7 +308,6 @@ export function generateBehavioralAnalysis(
     parts.push(`Significant financial management issues evident with ${penalties} penalty/bounce events, suggesting potential cash flow strain.`)
   }
 
-  // Savings behavior
   if (metrics.savingsRate > 30) {
     parts.push(`Strong savings discipline with a ${metrics.savingsRate}% savings rate.`)
   } else if (metrics.savingsRate > 10) {
